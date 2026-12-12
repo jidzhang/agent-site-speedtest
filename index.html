@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>AI Agent Platform Speed Test — OpenCode, CommandCode, OpenDesign, OpenKodo, ClinePass</title>
+<meta name="description" content="Find out which AI agent platform — OpenCode, CommandCode, OpenDesign, OpenKodo or ClinePass — is fastest on your own network. A 30-second test that runs entirely in your browser.">
+<meta name="theme-color" content="#F6F5F1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%232B4ACB'/%3E%3Cpath d='M56 14 30 56h16l-4 30 28-44H52z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>
+/* Apply the visitor's saved theme and language before the first paint. */
+(function () {
+  var root = document.documentElement;
+  function pick(list) {
+    for (var i = 0; i < list.length; i++) {
+      var p = String(list[i] || '').toLowerCase();
+      if (p.indexOf('zh') === 0) return 'zh';
+      var two = p.slice(0, 2);
+      if (two === 'fr' || two === 'de' || two === 'ja' || two === 'en') return two;
+    }
+    return 'en';
+  }
+  try {
+    var theme = localStorage.getItem('st_theme');
+    if (theme === 'light' || theme === 'dark') root.setAttribute('data-theme', theme);
+    var saved = localStorage.getItem('st_lang');
+    var known = { en: 1, fr: 1, de: 1, zh: 1, ja: 1 };
+    var lang = (saved && known[saved]) ? saved : pick(navigator.languages || [navigator.language || 'en']);
+    if (lang !== 'en') {
+      root.style.visibility = 'hidden';
+      setTimeout(function () { root.style.visibility = ''; }, 1500);
+    }
+  } catch (e) { /* storage unavailable: show the defaults */ }
+})();
+</script>
+</head>
+<body>
+<div id="fatal" class="fatal" role="alert"></div>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="topbar">
+      <select id="lang-select" class="control" aria-label="Language">
+        <option value="en">English</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="zh">中文</option>
+        <option value="ja">日本語</option>
+      </select>
+      <div class="seg control" id="theme-seg" role="radiogroup" aria-label="Theme">
+        <button type="button" role="radio" data-value="auto" aria-checked="true" title="Follow the system setting"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+        <button type="button" role="radio" data-value="light" aria-checked="false" title="Light theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <button type="button" role="radio" data-value="dark" aria-checked="false" title="Dark theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.6A8.8 8.8 0 0 1 9.4 3.5a8.8 8.8 0 1 0 11.1 11.1z" fill="currentColor"/></svg></button>
+      </div>
+    </div>
+
+    <h1 id="page-title">Which AI agent platform is fastest on your network?</h1>
+    <p class="sub" data-i18n="sub">The same service can be fast in one place and slow in another. Test OpenCode, CommandCode, OpenDesign, OpenKodo and ClinePass on your own device to see which one is fastest for you.</p>
+
+    <div class="cta">
+      <button id="start-btn" class="btn btn-primary" type="button">Start the test</button>
+      <button id="copy-btn" class="btn btn-ghost" type="button" hidden>Copy results</button>
+      <span id="status-hint" class="hint" aria-live="polite">Takes 30 to 60 seconds. Pause downloads and video while it runs for the most accurate result.</span>
+    </div>
+    <p class="privacy">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8.2 10.5V7.8a3.8 3.8 0 0 1 7.6 0v2.7" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>
+      <span data-i18n="privacy">This test runs entirely in your browser. Nothing is uploaded, saved or tracked.</span>
+    </p>
+  </div>
+</header>
+
+<main class="wrap">
+  <noscript><p class="fatal" style="display:block">This tool needs JavaScript to run the test in your browser.</p></noscript>
+
+  <p class="notice" data-i18n="notice">One run is one moment on your line. Treat the numbers as a rough guide, not a guarantee — real experience after subscribing can still differ. Test a few times at the hours you actually use the service.</p>
+
+  <section id="results" class="results" role="table" aria-label="Speed test results"></section>
+
+  <section class="notes">
+    <details id="how" class="panel">
+      <summary data-i18n="howTitle">How the test works</summary>
+      <div class="panel-body">
+        <p data-i18n="howIntro">Your browser contacts each service directly: once to connect, then thirty quick checks, then three small downloads. The numbers never leave your device.</p>
+        <dl class="how">
+          <div><dt data-i18n="thCold">First load</dt><dd data-i18n="howCold">how long the very first contact took, setting up the connection included.</dd></div>
+          <div><dt data-i18n="thLat">Response time</dt><dd data-i18n="howLat">the typical time for a quick check to be answered. Lower is better.</dd></div>
+          <div><dt data-i18n="thJit">Stability</dt><dd data-i18n="howJit">how much the thirty response times differed from each other. Lower is better.</dd></div>
+          <div><dt data-i18n="thLoss">Failed</dt><dd data-i18n="howLoss">checks that got no answer within 6 seconds.</dd></div>
+          <div><dt data-i18n="thDownload">Download</dt><dd data-i18n="howDl">how long a small file took to arrive, three times over, middle value.</dd></div>
+          <div><dt data-i18n="thScore">Overall</dt><dd data-i18n="howScore">one score from 0 to 100 for the whole picture. Response time carries the most weight, then failed checks, then stability and download. From 85 up is excellent, from 70 good, from 55 fair; below that the connection is poor on your line.</dd></div>
+        </dl>
+        <details class="math">
+          <summary data-i18n="mathTitle">Show the exact math</summary>
+          <p data-i18n="mathText">Overall = 45% response + 25% failed + 15% stability + 15% download. Each part is first converted to a score from 0 to 100. Response: 50 ms scores 100, 1000 ms scores 0 (logarithmic in between). Failed: 20 points off per percent. Stability: 0 ms scores 100, 100 ms scores 0. Download time: 300 ms scores 100, 3000 ms scores 0; for files of 50 KB or more the speed is used instead, with 20 Mbps scoring 100 and 0.2 Mbps scoring 0.</p>
+        </details>
+      </div>
+    </details>
+
+    <details class="panel">
+      <summary data-i18n="faqTitle">Questions and answers</summary>
+      <div class="panel-body" id="faq-list">
+        <details class="qa"><summary>Why are my results different from someone else’s?</summary><p>No two routes to these services are the same. Your country, your provider and even your neighbourhood can change the outcome. That is why a test from someone else’s server tells you little — this one runs on your device.</p></details>
+        <details class="qa"><summary>I’m using a VPN or a proxy. Does that matter?</summary><p>The test then measures the VPN’s route instead of your direct one. That is fine if you also use the VPN with these services, because that is the connection you get in real life. If you don’t, turn it off and test again.</p></details>
+        <details class="qa"><summary>When should I run the test?</summary><p>At the time of day you normally use these services. If you mostly work in the evening, test in the evening: lines get busier and slower at peak hours.</p></details>
+        <details class="qa"><summary>Why did the second run give very different numbers?</summary><p>Long-distance connections change from one minute to the next, especially in the evening. One run can show a clear line, the next a congested one. Run the test two or three times before you decide. Right after a first run, your browser also remembers part of the route, so the first load looks faster than it really was.</p></details>
+        <details class="qa"><summary>What exactly does the test download?</summary><p>A tiny icon file that every site keeps in the same place. It needs no login and puts no load on their servers, so the test is fair to everyone.</p></details>
+        <details class="qa"><summary>Do you save my results?</summary><p>No. The test runs entirely in your browser and the numbers never leave your device. Close the tab and they are gone.</p></details>
+        <details class="qa"><summary>What does “Can’t connect” mean?</summary><p>None of the thirty checks got an answer. The service may be hard to reach from your network, or your proxy doesn’t cover its address. Try with the VPN off, or on, and see if it changes.</p></details>
+      </div>
+    </details>
+
+    <details class="panel" id="plans">
+      <summary>The $10 tier, side by side</summary>
+      <div class="panel-body" id="plans-body"></div>
+    </details>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="footer" data-i18n="footer">Results are a snapshot of your connection, meant as a guide rather than a recommendation. All product names belong to their respective owners.</p>
+  </div>
+</footer>
+
+<script src="config.js"></script>
+<script src="assets/i18n.js"></script>
+<script src="assets/plans.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
