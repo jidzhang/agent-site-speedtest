@@ -45,8 +45,9 @@ window.SPEEDTEST_CONFIG = {
       name: 'ClinePass',
       desc: 'cline.bot',
       site: 'https://cline.bot/',
-      latencyUrl: 'https://cline.bot/',
-      download: { url: 'https://cline.bot/' }
+      // cline.bot has no /favicon.ico (404); this is the icon its own pages point to
+      latencyUrl: 'https://cline.bot/assets/branding/favicons/favicon-256x256.png',
+      download: { url: 'https://cline.bot/assets/branding/favicons/favicon-256x256.png', bytes: 4329 }
     }
   ]
 };

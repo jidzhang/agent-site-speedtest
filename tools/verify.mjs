@@ -12,8 +12,14 @@ const BASE = process.argv[2] || 'http://127.0.0.1:8787/';
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..', '.verify');
 const SHOTS = join(ROOT, 'shots');
 const PROFILE = join(ROOT, 'profile');
-// the services under test: a dropped connection to them is a result, not a bug
-const TARGET_HOSTS = [...readFileSync(join(ROOT, '..', 'config.js'), 'utf8').matchAll(/https:\/\/([^/'"\s]+)/g)].map(m => m[1]);
+// the services under test: a dropped connection to them is a result, not a bug.
+// config.js is data-only, so it can simply be evaluated here - this one parse then serves
+// both the host list and the fake-network scenarios further down.
+const configBox = {};
+new Function('window', readFileSync(join(ROOT, '..', 'config.js'), 'utf8'))(configBox);
+const CONFIG = configBox.SPEEDTEST_CONFIG;
+const TARGET_HOSTS = CONFIG.targets.flatMap(t => [t.site, t.latencyUrl, t.download && t.download.url])
+  .filter(Boolean).map(u => u.replace(/^https?:\/\//i, '').split('/')[0]);
 const isTargetUrl = url => TARGET_HOSTS.some(host => url.includes(host));
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -194,13 +200,17 @@ async function checkScores(c) {
   check('services are listed from best to worst', scores.every((v, i) => i === 0 || scores[i - 1] >= v), scores);
 }
 
-async function runTest(c) {
-  await evalJs(c, "document.querySelector('#start-btn').click()");
-  const running = await evalJs(c, "document.getElementById('start-btn').disabled");
-  check('start button disabled while testing', running === true);
+async function checkStartDisabled(c) {
+  check('start button disabled while testing', await evalJs(c, "document.getElementById('start-btn').disabled") === true);
 }
 
-async function waitDone(c, limitMs = 240000) {
+async function runTest(c) {
+  await evalJs(c, "document.querySelector('#start-btn').click()");
+  await checkStartDisabled(c);
+}
+
+// a run on a very bad line can take about four minutes (a minute of checks, then downloads that keep timing out)
+async function waitDone(c, limitMs = 300000) {
   const t0 = Date.now();
   while (Date.now() - t0 < limitMs) {
     if (await evalJs(c, "!document.getElementById('copy-btn').hidden")) return true;
@@ -209,23 +219,39 @@ async function waitDone(c, limitMs = 240000) {
   return false;
 }
 
+// Watches one run from its start to the end and tells whether it stayed fair:
+// places are final only when the whole run is over, so no medal may show before the copy button appears.
+// Both facts are read in one step, so that the moment the run ends cannot be split between two readings.
+async function watchRun(c, limitMs = 300000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < limitMs) {
+    const s = JSON.parse(await evalJs(c,
+      "JSON.stringify({ done: !document.getElementById('copy-btn').hidden, medals: document.querySelectorAll('.rank:not(:empty)').length })"));
+    if (s.done || s.medals > 0) return { done: s.done, fair: !s.medals || s.done };
+    await sleep(250);
+  }
+  return { done: false, fair: true }; // still running; "test finishes" reports that as a failure
+}
+
 async function main() {
   rmSync(PROFILE, { recursive: true, force: true });
   mkdirSync(SHOTS, { recursive: true });
-  const browser = spawn(EDGE, [
-    '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
-    '--lang=en-US',
-    `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, '--window-size=1280,900', 'about:blank'
-  ], { stdio: 'ignore' });
-  browser.on('error', e => { console.error('could not start the browser', e); process.exit(1); });
-  let version = null;
-  for (let i = 0; i < 60 && !version; i++) {
-    try { version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json(); } catch { await sleep(500); }
-  }
-  if (!version) throw new Error('browser did not start');
-  console.log('browser:', version.Browser);
-
+  let browser = null;
   try {
+    browser = spawn(EDGE, [
+      '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--lang=en-US',
+      `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${PORT}`, '--window-size=1280,900', 'about:blank'
+    ], { stdio: 'ignore' });
+    browser.on('error', e => { console.error('could not start the browser', e); process.exit(1); });
+    let version = null;
+    for (let i = 0; i < 60 && !version; i++) {
+      try { version = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json(); } catch { await sleep(500); }
+    }
+    // thrown inside the try, so the finally below still closes the browser instead of leaving it on port 9333
+    if (!version) throw new Error('browser did not start');
+    console.log('browser:', version.Browser);
+
     // 1. desktop, English, light: full run and cooldown
     let page = await openPage();
     await goto(page.c, { width: 1280, height: 900, locale: 'en-US' });
@@ -233,6 +259,9 @@ async function main() {
     check('desktop English is the default', s.lang === 'en-US' && /^Which AI agent platform/.test(s.h1), s.h1);
     check('desktop opens the explanation by default', s.howOpen === true);
     checkLayout('desktop', s);
+    // fails on a server that does not ship assets/plans.js
+    check('the plan comparison is on the page', await evalJs(page.c,
+      "!!window.SPEEDTEST_PLANS && !document.getElementById('plans').hidden && document.querySelectorAll('table.plans tbody tr').length === 5"));
     await evalJs(page.c, "[...document.querySelectorAll('.panel > summary')][1].click(), document.querySelector('.math > summary').click()");
     await shot(page.c, 'd1-en-light-initial', true);
     await runTest(page.c);
@@ -240,7 +269,9 @@ async function main() {
     await shot(page.c, 'd1-en-light-running');
     s = await snapshot(page.c);
     console.log('while running:', JSON.stringify(s.rows));
-    check('test finishes', await waitDone(page.c));
+    const run = await watchRun(page.c);
+    check('no medal before the run is over', run.fair);
+    check('test finishes', run.done);
     s = await snapshot(page.c);
     console.log('desktop result:', JSON.stringify(s.rows));
     console.log('desktop hint:', s.hint);
@@ -256,14 +287,38 @@ async function main() {
     await sleep(3000);
     const cd2 = await snapshot(page.c);
     check('cooldown counts down', cd2.btn !== cd1.btn, { before: cd1.btn, after: cd2.btn });
+    // a headless page has no clipboard of its own: take the text here, so the confirmation can be seen
+    await evalJs(page.c, "window.__copied = ''; navigator.clipboard.writeText = t => { window.__copied = t; return Promise.resolve(); };");
     await evalJs(page.c, "document.getElementById('copy-btn').click()");
-    const copied = await evalJs(page.c, "document.getElementById('copy-btn').textContent");
-    check('copy works, or falls back to showing the text', copied !== 'Copy results' || page.dialogs.some(d => /\d/.test(d)), { copied, dialogs: page.dialogs.length });
+    const copiedText = await evalJs(page.c, "window.__copied");
+    check('copy puts every service into the text', await evalJs(page.c, "document.getElementById('copy-btn').textContent") === 'Copied' &&
+      ['OpenCode', 'CommandCode', 'OpenDesign', 'OpenKodo', 'ClinePass'].every(n => copiedText.includes(n)), { copiedText });
+    await sleep(500);
+    check('the "Copied" confirmation stays visible', (await evalJs(page.c, "document.getElementById('copy-btn').textContent")) === 'Copied');
+    // when the clipboard refuses, the text is shown so it can be copied by hand
+    await evalJs(page.c, "navigator.clipboard.writeText = () => Promise.reject(new Error('refused')); document.execCommand = () => false;");
+    await evalJs(page.c, "document.getElementById('copy-btn').click()");
+    check('a refused clipboard still gets the text shown', page.dialogs.some(d => d.includes('OpenCode')), { dialogs: page.dialogs.length });
     let left = process.env.FAST ? 0 : 150;
     while (left-- > 0 && (await snapshot(page.c)).btnDisabled) await sleep(1000);
     const cd3 = await snapshot(page.c);
     check(process.env.FAST ? 'cooldown still active (fast mode skips the wait)' : 'button works again after the cooldown',
       process.env.FAST ? cd3.btnDisabled === true : cd3.btnDisabled === false && cd3.btn === 'Test again', cd3.btn);
+
+    // 1b. a second run in the same tab. The browser keeps the timing of only its last 250 requests and
+    //     one run needs about 170, so every run has to begin by emptying that list - read at the click itself,
+    //     before any request of the new run could have added an entry
+    if (process.env.FAST) { // fast mode does not wait out the cooldown
+      await evalJs(page.c, "(() => { const now = Date.now; Date.now = () => now() + 121000; })()");
+      for (let i = 0; i < 20 && await evalJs(page.c, "document.getElementById('start-btn').disabled"); i++) await sleep(500);
+    }
+    const timingCounts = JSON.parse(await evalJs(page.c, "(() => { const n = () => performance.getEntriesByType('resource').length; const before = n();" +
+      "document.getElementById('start-btn').click(); return JSON.stringify([before, n()]); })()"));
+    check('a run begins by emptying the browser timing list', timingCounts[1] < timingCounts[0], timingCounts);
+    await checkStartDisabled(page.c);
+    check('test finishes a second time in the same tab', await waitDone(page.c));
+    const entriesAfter = await evalJs(page.c, "performance.getEntriesByType('resource').length");
+    check('the timing list is not full after a second run', entriesAfter < 250, entriesAfter);
     check('no page errors on desktop', page.errors.length === 0, page.errors);
     await fetch(`http://127.0.0.1:${PORT}/json/close/${page.id}`);
 
@@ -353,34 +408,47 @@ async function main() {
     }
 
     // 6. the same test against a fake network, so the outcome is exact:
-    //    every request answers at once, then no request answers at all
+    //    every request answers at once, then no request answers at all.
+    //    The first run gets one extra service that has no download entry: config.js invites adding
+    //    services that way, and such a service must not stop the run.
     const fake = {
       good: "window.fetch = () => new Promise(r => setTimeout(r, 2));" +
         "window.Image = class { set src(v) { setTimeout(() => { if (this.onload) this.onload(); }, 5); } };",
       bad: "window.fetch = () => Promise.reject(new TypeError('offline'));" +
         "window.Image = class { set src(v) { setTimeout(() => { if (this.onerror) this.onerror(); }, 5); } };"
     };
-    for (const [name, source, label] of [['good', fake.good, 'instant answers'], ['bad', fake.bad, 'no answers at all']]) {
+    const sixServices = Object.assign({}, CONFIG, {
+      targets: CONFIG.targets.concat([
+        { id: 'nodl', name: 'NoDownload', desc: 'no download entry', site: 'https://example.invalid/', latencyUrl: 'https://example.invalid/ping' }
+      ])
+    });
+    for (const [name, source, label] of [['good', fake.good + // fixed before config.js runs, so that file cannot overwrite it
+      "Object.defineProperty(window, 'SPEEDTEST_CONFIG', { value: " + JSON.stringify(sixServices) + " });", 'instant answers'],
+    ['bad', fake.bad, 'no answers at all']]) {
       page = await openPage();
       await page.c.send('Page.enable');
       await page.c.send('Page.addScriptToEvaluateOnNewDocument', { source });
       await goto(page.c, { width: 1280, height: 900 });
       await runTest(page.c);
-      check('test finishes with ' + label, await waitDone(page.c));
+      // a fake run cannot legitimately take longer than about a minute
+      check('test finishes with ' + label, await waitDone(page.c, 120000));
+      // the last cell falls back to the "Testing…" text of a run that never finished
       const cells = JSON.parse(await evalJs(page.c,
         "JSON.stringify([...document.querySelectorAll('.row')].map(r => ['cold', 'lat', 'jit', 'loss', 'dl']" +
         ".map(k => r.querySelector('.m-' + k + ' .value').textContent)" +
-        ".concat((r.querySelector('.score') || r.querySelector('.status')).textContent)))"));
+        ".concat((r.querySelector('.score') || r.querySelector('.status') || r.querySelector('.m-final')).textContent)))"));
       console.log('fake network, ' + label + ':', JSON.stringify(cells));
       if (name === 'good') {
         const grades = await evalJs(page.c, "[...document.querySelectorAll('.row .badge')].map(b => b.textContent).join('')");
-        check('instant answers give every service 100 points and grade A',
-          cells.length === 5 && cells.every(c => c[5] === '100') && grades === 'AAAAA', { cells, grades });
+        check('instant answers give every service 100 points and grade A, the one without a download entry included',
+          cells.length === 6 && cells.every(c => c[5] === '100') && grades === 'AAAAAA' && cells.some(c => c[4] === '—'), { cells, grades });
         const seconds = Number((/\d+/.exec((await snapshot(page.c)).hint) || [])[0]);
         check('the checks really span about half a minute', seconds >= 22 && seconds <= 45, seconds);
       } else {
         check('no answers give 100% failed and "Can’t connect" for every service',
           cells.length === 5 && cells.every(c => c[3] === '100%' && c[5] === 'Can’t connect'), cells);
+        check('a service that could not be measured shows plain dashes', await evalJs(page.c,
+          "[...document.querySelectorAll('.row')].every(r => ['cold', 'lat', 'jit', 'dl'].every(k => r.querySelector('.m-' + k + ' .value').className === 'value dim'))"));
         const seconds = Number((/\d+/.exec((await snapshot(page.c)).hint) || [])[0]);
         check('a service that never answers is given up on quickly', seconds <= 8, seconds);
       }
@@ -389,7 +457,7 @@ async function main() {
       await fetch(`http://127.0.0.1:${PORT}/json/close/${page.id}`);
     }
   } finally {
-    spawnSync('taskkill', ['/PID', String(browser.pid), '/T', '/F'], { stdio: 'ignore' });
+    if (browser) spawnSync('taskkill', ['/PID', String(browser.pid), '/T', '/F'], { stdio: 'ignore' });
     // the browser profile is several hundred files: remove it, only the screenshots stay
     for (let i = 0; i < 12; i++) {
       try { rmSync(PROFILE, { recursive: true, force: true }); break; } catch { await sleep(500); }

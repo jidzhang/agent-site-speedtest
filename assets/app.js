@@ -7,7 +7,8 @@
 
   const CFG = window.SPEEDTEST_CONFIG || {};
   const I18N = window.SPEEDTEST_I18N || { en: {} };
-  const R = Object.assign({ latency: 8, download: 3, timeoutMs: 6000, gapMs: 200 }, CFG.rounds);
+  // the shape of a run, used when config.js does not provide one
+  const R = Object.assign({ latency: 30, download: 3, timeoutMs: 6000, gapMs: 1000 }, CFG.rounds);
   const COOLDOWN_MS = 120000;     // pause between two runs, so nobody can hammer the services
   const GIVE_UP_AFTER = 5;        // this many unanswered requests in a row end the checks for a service
   const SMALL_ASSET = 50 * 1024;  // files smaller than this are scored by time, not speed
@@ -231,6 +232,7 @@
     t.dl = null;
     t.score = null;
     t.rating = null;
+    t.place = null; // places exist only once the run is over and the rows are sorted
   }
 
   async function runAll() {
@@ -242,6 +244,9 @@
     setControls();
     renderAll();
     startClock();
+    // the browser keeps the timing of only its last 250 requests. A run needs about 170,
+    // so a second run in the same tab would find no entry for its downloads and count them as failed.
+    if (performance.clearResourceTimings) performance.clearResourceTimings();
 
     // response time for every service at once, then downloads one by one so they don't compete
     await Promise.all(state.targets.map(async t => {
@@ -249,7 +254,7 @@
       updateRow(t);
     }));
     for (const t of state.targets) {
-      if (t.lat.times.length > 0) await measureDownload(t);
+      if (t.download && t.lat.times.length > 0) await measureDownload(t);
       computeScore(t);
       t.status = 'done';
       updateRow(t);
@@ -257,9 +262,11 @@
 
     state.finishedAt = performance.now(); // the clock stops here, however often the buttons refresh
     state.targets.sort((a, b) => (b.score == null ? -1 : b.score) - (a.score == null ? -1 : a.score));
+    state.targets.forEach((t, i) => { t.place = i + 1; });
     state.phase = 'done';
     stopClock();
     renderAll();
+    setControls(); // the buttons change in the same step as the table, not one cooldown tick later
     startCooldown();
   }
 
@@ -298,8 +305,7 @@
       btn.textContent = state.phase === 'done' ? T.againBtn : T.startBtn;
     }
     const copyBtn = $('#copy-btn');
-    copyBtn.hidden = state.phase !== 'done';
-    copyBtn.textContent = T.copyBtn;
+    copyBtn.hidden = state.phase !== 'done'; // the label is set with the language, never here: the cooldown tick would wipe "Copied" right away
 
     const hint = $('#status-hint');
     if (state.phase === 'testing') {
@@ -357,9 +363,9 @@
     el.className = 'value' + (tone ? ' ' + tone : ' dim');
   }
 
-  function latencyTone(ms) { return ms < 100 ? 'good' : ms < 250 ? 'mid' : 'bad'; }
-  function jitterTone(j) { return j < 30 ? 'good' : j < 80 ? 'mid' : 'bad'; }
-  function lossTone(p) { return p <= 0 ? 'good' : p <= 0.02 ? 'mid' : 'bad'; }
+  function latencyTone(ms) { return ms == null ? null : ms < 100 ? 'good' : ms < 250 ? 'mid' : 'bad'; }
+  function jitterTone(j) { return j == null ? null : j < 30 ? 'good' : j < 80 ? 'mid' : 'bad'; }
+  function lossTone(p) { return p == null ? null : p <= 0 ? 'good' : p <= 0.02 ? 'mid' : 'bad'; }
 
   function updateRow(t) {
     const c = t.cells;
@@ -381,12 +387,11 @@
     if (p && p.cell === 'dl') paint(c.dl, tpl(T.count, { n: p.n, t: p.total }), null);
     else paint(c.dl, t.dl ? fmtDl(t.dl) : '—', null);
 
-    // stability and failed checks are known once the eight checks are in
+    // stability and failed checks are known once the checks are in
     paint(c.jit, done ? fmtJit(lat.jitter) : '—', done ? jitterTone(lat.jitter) : null);
     paint(c.loss, done ? fmtPct(lat.lossRate) : '—', done ? lossTone(lat.lossRate) : null);
 
     // overall
-    const rank = state.targets.indexOf(t);
     if (t.status === 'done') {
       if (t.score == null) {
         const unstable = t.rating === 'X';
@@ -396,7 +401,7 @@
       } else {
         c.final.innerHTML = '<span class="score">' + t.score + '</span>' +
           '<span class="badge ' + t.rating.toLowerCase() + '" title="' + esc(T.gradeLabel) + ': ' + esc(T.grades[t.rating]) + '">' + t.rating + '</span>';
-        c.rank.textContent = MEDALS[rank] || String(rank + 1);
+        c.rank.textContent = t.place ? (MEDALS[t.place - 1] || String(t.place)) : '';
       }
     } else if (state.phase === 'testing') {
       c.final.innerHTML = '<span class="spin"></span><span class="testing">' + esc(T.testing) + '</span>';
@@ -492,6 +497,7 @@
     document.title = T.docTitle;
     document.querySelector('meta[name="description"]').content = T.metaDescription;
     $('#page-title').textContent = T.h1;
+    $('#copy-btn').textContent = T.copyBtn;
     document.querySelectorAll('[data-i18n]').forEach(el => {
       const text = T[el.getAttribute('data-i18n')];
       if (typeof text === 'string') el.innerHTML = text;
@@ -551,7 +557,7 @@
       download: (raw.download && raw.download.url)
         ? { url: https(raw.download.url), bytes: raw.download.bytes || null }
         : null,
-      status: 'idle', prog: null, lat: null, dl: null, score: null, rating: null, cells: null
+      status: 'idle', prog: null, lat: null, dl: null, score: null, rating: null, place: null, cells: null
     }));
 
     $('#start-btn').addEventListener('click', runAll);
@@ -579,22 +585,19 @@
     document.documentElement.style.visibility = '';
   }
 
-  window.addEventListener('error', e => {
+  // The banner must be able to speak even when the translation file itself is the broken one.
+  function showFatal(message) {
     const el = $('#fatal');
-    if (el) {
-      el.style.display = 'block';
-      el.textContent = T.scriptError + (e.message || 'unknown');
-    }
-  });
+    if (!el) return;
+    el.style.display = 'block';
+    el.textContent = (T.scriptError || 'Something went wrong: ') + message;
+  }
+  window.addEventListener('error', e => showFatal(e.message || 'unknown'));
 
   // promise rejections used to fail silently — surface them in the banner too
   window.addEventListener('unhandledrejection', e => {
-    const el = $('#fatal');
-    if (el) {
-      const reason = e.reason;
-      el.style.display = 'block';
-      el.textContent = T.scriptError + (reason && reason.message ? reason.message : String(reason || 'unknown'));
-    }
+    const reason = e.reason;
+    showFatal(reason && reason.message ? reason.message : String(reason || 'unknown'));
   });
 
   init();
